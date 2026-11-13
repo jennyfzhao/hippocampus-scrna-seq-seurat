@@ -92,3 +92,6 @@ At minimum:
 - Fine-grained annotation: broad cell classes are enough
 - Integration of the two replicates
 - A polished figure style: clear, labeled plots are enough
+
+
+generate plots/critiques relating to the dataset, hippocampus section.
