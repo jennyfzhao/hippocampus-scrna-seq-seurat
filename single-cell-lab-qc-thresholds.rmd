@@ -1,0 +1,30 @@
+```{r}
+# Load
+counts1 <- Read10x(data.dir = 
+"/projectnb/bf528/materials/single-cell-qc/hipp_rep1/outs/filtered_feature_bc_matrix/")
+sample1 <- CreateSeuratObject(counts = counts1, project = "sample1")
+
+counts2 <- Read10x(data.dir = 
+"/projectnb/bf528/materials/single-cell-qc/hipp_rep2/outs/filtered_feature_bc_matrix/")
+sample2 <- CreateSeuratObject(counts = counts1, project = "sample2")
+
+#check what the pattern amatches
+grep("^mt-", rownames(sample1), value = TRUE)
+
+# percent mitochondrial
+sample1[["percent.mt"]] <- PercentageFeatureSet(sample1, pattern = "^mt-")
+sample2[["percent.mt"]] <- PercentageFeatureSet(sample2, pattern = "^mt-")
+
+#QC plots, one sample at a time
+VlnPlot(sample1, features = c("nFeature_RNA", "nCount_RNA", "percent.mt"), pt.size = 0, ncol = 3)
+VlnPlot(sample2, features = c("nFeature_RNA", "nCount_RNA", "percent.mt"), pt.size = 0, ncol = 3)
+
+sample1 <- subset(sample1, subset = nFeature_RNA >= 200 & nFeature_RNA <= 5000 & percent.mt <= 20)
+sample2 <- subset(sample2, subset = nFeature_RNA >= 200 & nFeature_RNA <= 5000 & percent.mt <= 20)
+
+#Merge
+obj <- merge(sample1, y = sample2, add.cell.ids = c("sample1", "sample2"))
+obj <- JoinLayers(obj)
+table(obj$orig.ident)
+
+```
