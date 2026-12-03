@@ -1,30 +1,352 @@
-```{r}
-# Load
-counts1 <- Read10x(data.dir = 
-"/projectnb/bf528/materials/single-cell-qc/hipp_rep1/outs/filtered_feature_bc_matrix/")
-sample1 <- CreateSeuratObject(counts = counts1, project = "sample1")
+---
+title: "Lab 12: Single-cell QC in the postnatal mouse hippocampus"
+output: html_document
+---
 
-counts2 <- Read10x(data.dir = 
-"/projectnb/bf528/materials/single-cell-qc/hipp_rep2/outs/filtered_feature_bc_matrix/")
-sample2 <- CreateSeuratObject(counts = counts1, project = "sample2")
+```{r setup, message=FALSE}
+library(Seurat)
+library(ggplot2)
+library(dplyr)
+library(patchwork)
 
-#check what the pattern amatches
-grep("^mt-", rownames(sample1), value = TRUE)
+knitr::opts_chunk$set(message = FALSE)
 
-# percent mitochondrial
-sample1[["percent.mt"]] <- PercentageFeatureSet(sample1, pattern = "^mt-")
-sample2[["percent.mt"]] <- PercentageFeatureSet(sample2, pattern = "^mt-")
+min_genes <- 200
+published_min <- 700
+max_genes <- 5000
+max_mito <- 20
+n_variable_genes <- 2000
+n_pcs <- 30
+chosen_res <- 0.6
+```
 
-#QC plots, one sample at a time
-VlnPlot(sample1, features = c("nFeature_RNA", "nCount_RNA", "percent.mt"), pt.size = 0, ncol = 3)
-VlnPlot(sample2, features = c("nFeature_RNA", "nCount_RNA", "percent.mt"), pt.size = 0, ncol = 3)
+## Question
 
-sample1 <- subset(sample1, subset = nFeature_RNA >= 200 & nFeature_RNA <= 5000 & percent.mt <= 20)
-sample2 <- subset(sample2, subset = nFeature_RNA >= 200 & nFeature_RNA <= 5000 & percent.mt <= 20)
+Does the published minimum of 700 detected genes disproportionately remove
+cells from particular clusters in the postnatal mouse hippocampus? I compare
+the published filter with a more lenient filter that keeps cells with at least
+200 detected genes. Both filters keep the same upper limit of 5,000 genes and
+the same maximum mitochondrial fraction of 20%.
 
-#Merge
-obj <- merge(sample1, y = sample2, add.cell.ids = c("sample1", "sample2"))
+## Load the two hippocampus replicates
+
+I used the two Cell Ranger filtered feature-barcode matrices. These are from the P7 mouse hippocampus dataset described by
+Joglekar et al. (2021), GEO accession GSE158450.
+
+```{r load-data}
+data_dir <- "/projectnb/bf528/materials/single-cell-qc"
+
+counts1 <- Read10X(data.dir = file.path(
+  data_dir, "hipp_rep1", "outs", "filtered_feature_bc_matrix"
+))
+counts2 <- Read10X(data.dir = file.path(
+  data_dir, "hipp_rep2", "outs", "filtered_feature_bc_matrix"
+))
+
+sample1 <- CreateSeuratObject(counts = counts1, project = "hipp_rep1")
+sample2 <- CreateSeuratObject(counts = counts2, project = "hipp_rep2")
+
+rm(counts1, counts2)
+```
+
+## Calculate mitochondrial fractions
+
+I checked which genes matched the mouse mitochondrial prefix `mt-` in each
+replicate before calculating the percentage of UMIs assigned to those genes.
+
+```{r mitochondrial-qc}
+mt_genes1 <- grep("^mt-", rownames(sample1), value = TRUE)
+mt_genes2 <- grep("^mt-", rownames(sample2), value = TRUE)
+
+mt_genes1
+mt_genes2
+
+stopifnot(length(mt_genes1) > 0, length(mt_genes2) > 0)
+
+sample1[["percent.mt"]] <- PercentageFeatureSet(sample1, features = mt_genes1)
+sample2[["percent.mt"]] <- PercentageFeatureSet(sample2, features = mt_genes2)
+```
+
+## Inspect QC before filtering
+
+Red dashed lines show the published thresholds. The blue dotted line shows
+the 200-gene minimum used in the lenient analysis. The scatterplots show how
+total UMIs relate to the number of genes detected in each replicate.
+
+```{r qc-violins, fig.width=10, fig.height=4}
+qc_features <- c("nFeature_RNA", "nCount_RNA", "percent.mt")
+samples <- list("Hippocampus replicate 1" = sample1,
+                "Hippocampus replicate 2" = sample2)
+
+for (sample_name in names(samples)) {
+  plots <- VlnPlot(
+    samples[[sample_name]],
+    features = qc_features,
+    pt.size = 0,
+    layer = "counts",
+    combine = FALSE
+  )
+
+  plots[[1]] <- plots[[1]] +
+    geom_hline(yintercept = c(published_min, max_genes),
+               color = "firebrick", linetype = "dashed") +
+    geom_hline(yintercept = min_genes,
+               color = "steelblue", linetype = "dotted")
+
+  plots[[3]] <- plots[[3]] +
+    geom_hline(yintercept = max_mito,
+               color = "firebrick", linetype = "dashed")
+
+  print(wrap_plots(plots, ncol = 3) + plot_annotation(title = sample_name))
+}
+
+rm(samples)
+```
+
+```{r qc-scatter, fig.width=10, fig.height=4}
+scatter1 <- FeatureScatter(
+  sample1, feature1 = "nCount_RNA", feature2 = "nFeature_RNA"
+) + ggtitle("Hippocampus replicate 1")
+
+scatter2 <- FeatureScatter(
+  sample2, feature1 = "nCount_RNA", feature2 = "nFeature_RNA"
+) + ggtitle("Hippocampus replicate 2")
+
+scatter1 + scatter2
+```
+
+## Compare cutoff choices on the same starting cells
+
+I also tested a 350-gene minimum. The paper used 350 for a lower-depth
+prefrontal cortex replicate, so it gives a comparison from the same study.
+All three rules below keep the same upper gene and mitochondrial limits.
+Each removal column counts a barcode once even if it fails multiple criteria.
+
+```{r filter-comparison}
+qc_before <- bind_rows(sample1[[]], sample2[[]])
+
+filter_summary <- qc_before |>
+  mutate(fails_fixed_limits = nFeature_RNA > max_genes |
+           percent.mt > max_mito) |>
+  group_by(orig.ident) |>
+  summarise(
+    starting_cells = n(),
+    removed_at_200 = sum(nFeature_RNA < min_genes | fails_fixed_limits),
+    removed_at_350 = sum(nFeature_RNA < 350 | fails_fixed_limits),
+    removed_at_700 = sum(nFeature_RNA < published_min | fails_fixed_limits),
+    extra_cells_kept_at_200 = removed_at_700 - removed_at_200,
+    .groups = "drop"
+  )
+
+knitr::kable(filter_summary, caption = "Cells removed under each QC rule")
+```
+
+## Apply the lenient filter and merge the replicates
+
+```{r filter-and-merge}
+sample1 <- subset(
+  sample1,
+  subset = nFeature_RNA >= min_genes &
+    nFeature_RNA <= max_genes & percent.mt <= max_mito
+)
+sample2 <- subset(
+  sample2,
+  subset = nFeature_RNA >= min_genes &
+    nFeature_RNA <= max_genes & percent.mt <= max_mito
+)
+
+obj <- merge(sample1, y = sample2, add.cell.ids = c("hipp_rep1", "hipp_rep2"))
 obj <- JoinLayers(obj)
 table(obj$orig.ident)
 
+obj$removed_authors <- obj$nFeature_RNA < published_min
+obj$qc_status <- ifelse(obj$removed_authors, "Would remove", "Would retain")
+
+stopifnot(sum(obj$removed_authors) == sum(filter_summary$extra_cells_kept_at_200))
+rm(sample1, sample2)
 ```
+
+All cells in the merged object already pass the 5,000-gene and 20%
+mitochondrial limits. The flagged cells therefore have 200–699 detected genes.
+
+## Normalize, select variable genes, and scale
+
+I log-normalized each cell to 10,000 counts, selected 2,000 variable genes, and scaled expression without regressing total UMIs or mitochondrial percentage. I merged the two replicates without batch integration.
+
+```{r preprocess}
+obj <- NormalizeData(obj, scale.factor = 10000, verbose = FALSE)
+obj <- FindVariableFeatures(obj, nfeatures = n_variable_genes, verbose = FALSE)
+
+LabelPoints(
+  plot = VariableFeaturePlot(obj),
+  points = head(VariableFeatures(obj), 10),
+  repel = TRUE
+)
+
+obj <- ScaleData(obj, verbose = FALSE)
+```
+
+## PCA, clustering, and UMAP
+
+I computed 50 PCs to show the elbow plot. For the neighbor graph and
+clustering, I followed the paper's use of 30 PCs and Louvain clustering
+at resolution 0.6. I also used the first 30 PCs to calculate the UMAP.
+
+```{r pca-and-clustering}
+obj <- RunPCA(obj, npcs = 50, seed.use = 42, verbose = FALSE)
+ElbowPlot(obj, ndims = 50) +
+  geom_vline(xintercept = n_pcs, color = "firebrick", linetype = "dashed")
+
+obj <- FindNeighbors(obj, dims = seq_len(n_pcs), verbose = FALSE)
+obj <- FindClusters(obj, resolution = chosen_res, algorithm = 1,
+                    random.seed = 42, verbose = FALSE)
+obj <- RunUMAP(obj, dims = seq_len(n_pcs), seed.use = 42, verbose = FALSE)
+```
+
+```{r umap-plots, fig.width=8, fig.height=5}
+DimPlot(obj, reduction = "umap", label = TRUE, repel = TRUE) +
+  ggtitle("Hippocampus clusters at resolution 0.6")
+
+DimPlot(obj, reduction = "umap", group.by = "orig.ident", shuffle = TRUE) +
+  ggtitle("UMAP colored by hippocampus replicate")
+
+DimPlot(
+  obj, reduction = "umap", group.by = "qc_status",
+  cols = c("Would retain" = "grey80", "Would remove" = "firebrick"),
+  order = "Would remove", pt.size = 0.5
+) + ggtitle("Cells the published 700-gene minimum would remove")
+```
+
+## Count flagged cells by cluster
+
+The percentages use the number of cells in each cluster after lenient
+filtering as the denominator. The replicate columns show how many flagged
+cells came from each sample.
+
+```{r cluster-removal-table}
+cluster_qc <- obj[[]] |>
+  group_by(seurat_clusters) |>
+  summarise(
+    total = n(),
+    removed = sum(removed_authors),
+    retained = total - removed,
+    percent_removed = round(100 * removed / total, 1),
+    removed_rep1 = sum(removed_authors & orig.ident == "hipp_rep1"),
+    removed_rep2 = sum(removed_authors & orig.ident == "hipp_rep2"),
+    median_genes = median(nFeature_RNA),
+    median_mito_percent = round(median(percent.mt), 1),
+    .groups = "drop"
+  ) |>
+  arrange(desc(removed / total), desc(removed))
+
+knitr::kable(cluster_qc, caption = "Effect of the 700-gene minimum by cluster")
+
+most_by_fraction <- slice_head(cluster_qc, n = 1)
+most_by_count <- cluster_qc |>
+  arrange(desc(removed)) |>
+  slice_head(n = 1)
+```
+
+## Use markers to interpret the affected clusters
+
+I used known marker genes to assign tentative cell classes. Dot size shows the percentage of cells expressing each gene, and color shows relative average expression across clusters.
+
+```{r cluster-markers, fig.width=13, fig.height=8}
+marker_sets <- list(
+  Neuronal = c("Sncb", "Snap25", "Syt1", "Crym"),
+  Excitatory = c("Slc17a7", "Neurod6"),
+  Inhibitory = c("Gad1", "Gad2"),
+  Astrocyte = c("Aldoc", "Aqp4", "Gja1", "Slc1a3"),
+  Oligodendrocyte = c("Mbp", "Plp1"),
+  OPC = c("Pdgfra", "Cspg4"),
+  Microglia = c("C1qa", "Cx3cr1"),
+  Endothelial = c("Cldn5", "Pecam1"),
+  Immature_neuron = c("Dcx", "Tubb3")
+)
+
+marker_sets <- lapply(marker_sets, intersect, y = rownames(obj))
+marker_sets <- Filter(length, marker_sets)
+
+DotPlot(obj, features = marker_sets, group.by = "seurat_clusters") +
+  RotatedAxis() +
+  labs(x = "Marker genes", y = "Cluster")
+```
+
+For up to three clusters with the largest fractions of flagged cells, I
+compare marker expression in flagged and retained cells within each cluster.
+A cluster with only flagged cells has no retained group for this comparison.
+Low detection can also make markers harder to see in the flagged cells.
+
+```{r compare-flagged-markers, fig.width=13, fig.height=5}
+affected_clusters <- cluster_qc |>
+  filter(removed > 0) |>
+  slice_head(n = 3) |>
+  pull(seurat_clusters)
+
+if (length(affected_clusters) > 0) {
+  affected_cells <- colnames(obj)[obj$seurat_clusters %in% affected_clusters]
+  obj$cluster_qc_group <- paste(obj$seurat_clusters, obj$qc_status, sep = " | ")
+
+  print(
+    DotPlot(
+      obj,
+      features = marker_sets,
+      idents = as.character(affected_clusters),
+      group.by = "cluster_qc_group",
+      scale = FALSE
+    ) + RotatedAxis() + labs(x = "Marker genes", y = "Cluster and QC status")
+  )
+
+  qc_by_group <- obj[[]][affected_cells, ] |>
+    group_by(seurat_clusters, qc_status) |>
+    summarise(
+      cells = n(),
+      median_genes = median(nFeature_RNA),
+      median_mito_percent = round(median(percent.mt), 1),
+      .groups = "drop"
+    )
+
+  knitr::kable(qc_by_group, caption = "QC metrics within the most affected clusters")
+}
+```
+
+## Results and interpretation
+
+### What the filter removed
+
+The 700-gene minimum would remove 2,346 of the 17,216 cells that passed
+the lenient filter (13.6%). This includes 1,329 cells from replicate 1
+and 1,017 from replicate 2. Cluster 8 lost the most cells (492 of 676,
+72.8%). Its expression of `Aldoc` and `Slc1a3` supports an astrocyte
+identity. Cluster 30 lost all 49 cells, and cluster 27 lost 57 of 78
+cells (73.1%). Both had weak expression across the marker panel, so
+their identities were uncertain.
+
+### Case for the published cutoff
+
+In both replicates, 700 genes falls above a smaller low-gene peak and
+below the main peak. Cells in the lower peak have fewer detected genes
+to support cell-type assignment. The cutoff also preserved some
+well-defined populations. For example, cluster 17 expressed neuronal
+markers `Snap25` and `Syt1`, and all 314 cells passed. With the upper
+gene and mitochondrial limits held fixed, the full rule removed 3,030
+cells from the starting dataset at 700 genes, compared with 775 at
+350 genes.
+
+### Case against the published cutoff
+
+The strongest concern is cluster 8. Both flagged and retained cells expressed the astrocyte markers Aldoc and Slc1a3, although a smaller fraction of flagged cells expressed them. The 700-gene cutoff would remove 492 of 676 cells (72.8%) from this cluster, with losses in both replicates. By comparison, it would remove only 2.3% of cells from cluster 0, another astrocyte-like cluster. This suggests the cutoff could disproportionately underrepresent one astrocyte population.
+
+### Judgment
+
+The 700-gene cutoff was defensible for improving confidence in cell-type
+assignment, given the low-gene peak in both replicates. I would interpret
+astrocyte representation cautiously because the cutoff removed most of
+one marker-supported cluster in both samples. The analysis measures
+changes in cell representation. Its effect on isoform comparisons
+remains unknown.
+
+## References
+
+- [Joglekar et al. (2021), *A spatially resolved brain region- and cell type-specific isoform atlas of the postnatal mouse brain*](https://doi.org/10.1038/s41467-020-20343-5)
+- [GEO GSE158450](https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GSE158450)
