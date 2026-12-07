@@ -1,0 +1,222 @@
+---
+title: "Integration: Should These Replicates Be Integrated?"
+author: "BF528"
+date: "`r Sys.Date()`"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+params:
+  # Raw Cell Ranger output
+  rep1_dir: "/projectnb/bf528/materials/single-cell-qc/hipp_rep1/outs/filtered_feature_bc_matrix/"
+  rep2_dir: "/projectnb/bf528/materials/single-cell-qc/hipp_rep2/outs/filtered_feature_bc_matrix/"
+---
+
+```{r setup, include = FALSE}
+knitr::opts_chunk$set(message = FALSE, warning = FALSE, fig.width = 8, fig.height = 5)
+```
+
+# The task
+
+We will be returning to the hippocampus dataset. Run the analysis yourself, 
+from raw counts to an  integration decision, and make decisions based on plots
+and metrics at key steps (QC, integration, etc.)
+
+There are no step-by-step questions. You decide what to run and what to show.
+Everything you need is in earlier labs: reuse and adapt your own code from the
+QC, SingleR and integration labs.
+
+
+## What you must decide and defend
+
+Each section below lists the **required plots and tables**. For each
+decision, write **one or two sentences** explaining how your plots support your
+choice, and record it in your decision record, pointing to the figure.
+
+| Decision | Required evidence |
+| --- | --- |
+| 1. QC thresholds (genes, counts, % mito) | QC distributions per replicate, with your thresholds marked; cells removed by each threshold |
+| 2. Number of PCs and clustering resolution | Elbow plot; clusters across resolutions; UMAP by cluster and by replicate |
+| 3. Cell-type labels | UMAP of labels; labels by cluster; marker genes by cluster |
+| 4. **Whether to integrate** | Metrics before and after; UMAPs before and after; cluster changes |
+
+You may add any other plots you find useful.
+
+# Setup
+
+```{r libraries}
+library(Seurat)
+library(dplyr)
+library(ggplot2)
+library(patchwork)
+library(harmony)
+library(scIntegrationMetrics)
+library(mclust)
+library(SingleR)
+library(celldex)
+set.seed(42)
+```
+
+# QC
+
+**Required:**
+
+1. **Violin plots** of genes detected, total counts and % mito, **per
+   replicate**, with your chosen thresholds drawn on them
+   (e.g. `+ geom_hline(yintercept = ...)`).
+2. A **scatter plot** of total counts vs. genes detected, coloured by % mito.
+3. A **table** of how many cells each threshold removes, per replicate, and how
+   many cells remain.
+
+```{r qc}
+# Your code here. Add chunks as needed.
+```
+
+**Decision 1 (QC thresholds) and justification:**
+
+
+
+# Processing and clustering
+
+**Required:**
+
+1. An **elbow plot**, with the number of PCs you chose.
+2. A plot or table showing **how clusters change across resolutions**
+   (e.g. `clustree`, or the number of clusters at each resolution).
+3. **UMAPs** coloured by cluster and by replicate, side by side.
+4. **QC metrics by cluster** (violin plots of genes detected and % mito). Does
+   any cluster look like low-quality cells? If this changes your QC decision,
+   record it in the Revisions section of your decision record.
+
+```{r processing}
+# Your code here. Add chunks as needed.
+```
+
+**Decision 2 (PCs and resolution) and justification:**
+
+
+
+# Cell-type labels
+
+**Required:**
+
+1. A **UMAP** coloured by your cell-type labels.
+2. A **table of labels by cluster.** Does each cluster get mostly one label?
+3. A **marker gene plot**: a `DotPlot()` or `DoHeatmap()` of the top marker
+   genes for each cluster (from `FindAllMarkers()`), or of known markers for
+   the cell types you labelled. Do the markers agree with the labels?
+
+
+```{r labels}
+# Your code here. Add chunks as needed.
+```
+
+**Decision 3 (labels) and justification:**
+
+
+
+# Integration
+
+**Required:**
+
+1. **UMAPs before and after integration**, each coloured by replicate and by
+   cell type.
+2. A **metrics table** comparing no integration with your method(s): iLISI,
+   norm_cLISI, celltype_ASW and ARI (clusters vs. your labels).
+
+
+
+```{r integration}
+# Your code here. Add chunks as needed.
+```
+
+# The integration decision
+
+Would you choose to integrate this dataset? Provide at least three plots that
+motivate or support your choice. 
+
+
+
+
+
+
+
+Kinds of evidence you might use:
+
+| Evidence | What it tells you |
+| --- | --- |
+| UMAP by replicate, before integration | Whether there is a visible batch effect at all |
+| iLISI before and after | How much batch mixing integration added |
+| cLISI, ASW, ARI before and after | Whether cell-type structure was kept |
+| Clusters or labels by replicate | Whether any population is replicate-specific |
+| Unintegrated vs. integrated cluster table | What integration merged or split |
+| Markers of changed clusters | Whether a change looks technical or biological |
+| The study design and the paper's goal | Whether correction was needed for the question asked |
+
+
+# Hints
+
+Use these only if you're stuck.
+
+<details>
+<summary>QC</summary>
+
+- Mouse mitochondrial genes start with `mt-`, not `MT-`. Check what your
+  pattern matches.
+- Look at each replicate separately. Do the same thresholds suit both?
+- You can remove the erythrocytes using hemoglobin genes
+- Use `add.cell.ids` in `merge()`, and keep `orig.ident` as the replicate label.
+
+</details>
+
+<details>
+<summary>Cell-type labels</summary>
+
+- SingleR with `celldex::MouseRNAseqData()` and `label.main`, as in the
+  leukocyte lab. Use `pruned.labels`, and call low-confidence cells
+  "Unassigned".
+- Label the **unintegrated** data, so your labels don't depend on the
+  integration you're judging.
+- For marker genes: `FindAllMarkers(obj, only.pos = TRUE)`, then keep the top
+  few per cluster (`group_by(cluster) |> slice_max(avg_log2FC, n = 3)`) and pass
+  the gene names to `DotPlot()`. Add `+ RotatedAxis()` so the names are readable.
+- Known markers to check: `Snap25` (neurons), `Slc17a7` (excitatory),
+  `Gad1` (inhibitory), `Aqp4` (astrocytes), `Mbp` (oligodendrocytes),
+  `Pdgfra` (OPCs), `Cx3cr1` (microglia), `Cldn5` (endothelial),
+  `Hbb-bs` (erythrocytes).
+
+</details>
+
+<details>
+<summary>Integration</summary>
+
+- Split layers by replicate first:
+  `obj[["RNA"]] <- split(obj[["RNA"]], f = obj$orig.ident)`, then
+  `IntegrateLayers()` and `JoinLayers()`.
+- Give the integrated clusters and UMAP their own names (`cluster.name`,
+  `reduction.name`), and use the same PCs and resolution as the unintegrated
+  analysis, so the comparison is fair.
+- Metrics: `getIntegrationMetrics()` with `meta.batch = "orig.ident"` and your
+  labels as `meta.label`, once for `"pca"` and once for each integration.
+- Remember Lab A, Case 3: a population found in only one replicate can be
+  merged into a similar one by integration.
+
+</details>
+
+# Extensions
+
+If you finish early, pick one:
+
+- **Compare methods.** Run both Harmony and CCA. Does your decision depend on
+  the method?
+- **Sensitivity.** Repeat the comparison at a lower and a higher resolution.
+  Does your conclusion change?
+- **Integration is not the only option.** If a downstream analysis needed to
+  account for the replicate (for example, differential expression), what would
+  you do instead of integrating?
+- **Connect to QC.** In the QC lab, the authors' 700-gene filter removed whole
+  clusters. Apply it here. Does it change whether integration looks necessary?
+
+```{r session-info}
+sessionInfo()
+```
