@@ -1,0 +1,473 @@
+---
+title: "Integration: Should These Replicates Be Integrated?"
+author: "BF528"
+date: "`r Sys.Date()`"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+params:
+  # Raw Cell Ranger output
+  rep1_dir: "/projectnb/bf528/materials/single-cell-qc/hipp_rep1/outs/filtered_feature_bc_matrix/"
+  rep2_dir: "/projectnb/bf528/materials/single-cell-qc/hipp_rep2/outs/filtered_feature_bc_matrix/"
+---
+
+```{r setup, include = FALSE}
+knitr::opts_chunk$set(message = FALSE, warning = FALSE, fig.width = 8, fig.height = 5)
+```
+
+# The task
+
+We will be returning to the hippocampus dataset. Run the analysis yourself, 
+from raw counts to an  integration decision, and make decisions based on plots
+and metrics at key steps (QC, integration, etc.)
+
+There are no step-by-step questions. You decide what to run and what to show.
+Everything you need is in earlier labs: reuse and adapt your own code from the
+QC, SingleR and integration labs.
+
+
+## What you must decide and defend
+
+Each section below lists the **required plots and tables**. For each
+decision, write **one or two sentences** explaining how your plots support your
+choice, and record it in your decision record, pointing to the figure.
+
+| Decision | Required evidence |
+| --- | --- |
+| 1. QC thresholds (genes, counts, % mito) | QC distributions per replicate, with your thresholds marked; cells removed by each threshold |
+| 2. Number of PCs and clustering resolution | Elbow plot; clusters across resolutions; UMAP by cluster and by replicate |
+| 3. Cell-type labels | UMAP of labels; labels by cluster; marker genes by cluster |
+| 4. **Whether to integrate** | Metrics before and after; UMAPs before and after; cluster changes |
+
+You may add any other plots you find useful.
+
+# Setup
+
+```{r libraries}
+library(Seurat)
+library(dplyr)
+library(ggplot2)
+library(patchwork)
+library(harmony)
+library(scIntegrationMetrics)
+library(mclust)
+library(SingleR)
+library(celldex)
+set.seed(42)
+```
+
+# QC
+
+**Required:**
+
+1. **Violin plots** of genes detected, total counts and % mito, **per
+   replicate**, with your chosen thresholds drawn on them
+   (e.g. `+ geom_hline(yintercept = ...)`).
+2. A **scatter plot** of total counts vs. genes detected, coloured by % mito.
+3. A **table** of how many cells each threshold removes, per replicate, and how
+   many cells remain.
+
+```{r qc}
+# Your code here. Add chunks as needed.
+min_genes <- 500
+max_genes <- 6000
+min_counts <- 1000
+max_counts <- 30000
+max_mito <- 10
+
+rep1 <- CreateSeuratObject(Read10X(params$rep1_dir), project = "rep1")
+rep2 <- CreateSeuratObject(Read10X(params$rep2_dir), project = "rep2")
+obj <- merge(rep1, rep2, add.cell.ids = c("rep1", "rep2"))
+
+# Check that the mouse mitochondrial gene names match.
+mito_genes <- grep("^mt-", rownames(obj), value = TRUE, ignore.case = TRUE)
+stopifnot(length(mito_genes) > 0)
+obj[["percent.mt"]] <- PercentageFeatureSet(obj, features = mito_genes)
+
+# Plot all cells before applying the cutoffs.
+qc_violin <- function(feature, cutoffs, label) {
+  VlnPlot(obj, features = feature, group.by = "orig.ident", pt.size = 0) +
+    geom_hline(yintercept = cutoffs, linetype = "dashed", color = "red") +
+    labs(x = NULL, y = label, title = label) +
+    NoLegend()
+}
+
+qc_violin("nFeature_RNA", c(min_genes, max_genes), "Genes detected") |
+  qc_violin("nCount_RNA", c(min_counts, max_counts), "Total UMIs") |
+  qc_violin("percent.mt", max_mito, "Mitochondrial UMIs (%)")
+
+qc <- obj[[]]
+
+ggplot(qc, aes(x = nCount_RNA, y = nFeature_RNA, color = percent.mt)) +
+  geom_point(size = 0.5, alpha = 0.6) +
+  facet_wrap(~orig.ident) +
+  scale_color_viridis_c() +
+  labs(x = "Total UMIs", y = "Genes detected", color = "% mito") +
+  theme_classic()
+
+qc <- qc |>
+  mutate(
+    low_genes = nFeature_RNA < min_genes,
+    high_genes = nFeature_RNA > max_genes,
+    low_counts = nCount_RNA < min_counts,
+    high_counts = nCount_RNA > max_counts,
+    high_mito = percent.mt > max_mito,
+    keep = !(low_genes | high_genes | low_counts | high_counts | high_mito)
+  )
+
+qc_summary <- qc |>
+  group_by(orig.ident) |>
+  summarise(
+    before = n(),
+    low_genes = sum(low_genes),
+    high_genes = sum(high_genes),
+    low_counts = sum(low_counts),
+    high_counts = sum(high_counts),
+    high_mito = sum(high_mito),
+    removed = sum(!keep),
+    remaining = sum(keep),
+    .groups = "drop"
+  )
+
+knitr::kable(qc_summary, caption = "QC filtering by replicate")
+
+obj <- subset(obj, cells = rownames(qc)[qc$keep])
+obj <- JoinLayers(obj, assay = "RNA")
+```
+
+**Decision 1 (QC thresholds) and justification:**
+
+I kept cells with 500–6,000 detected genes, 1,000–30,000 total UMIs, and no more than 10% mitochondrial UMIs in both hippocampal replicates. The QC violins and scatter plot showed a low-count, low-gene population and a high-mitochondrial tail, while the upper cutoffs excluded relatively few cells with unusually high gene or UMI counts. After filtering, 6,819 of 8,617 cells remained in rep1 (79.1%) and 7,329 of 9,283 remained in rep2 (79.0%).
+
+# Processing and clustering
+
+**Required:**
+
+1. An **elbow plot**, with the number of PCs you chose.
+2. A plot or table showing **how clusters change across resolutions**
+   (e.g. `clustree`, or the number of clusters at each resolution).
+3. **UMAPs** coloured by cluster and by replicate, side by side.
+4. **QC metrics by cluster** (violin plots of genes detected and % mito). Does
+   any cluster look like low-quality cells? If this changes your QC decision,
+   record it in the Revisions section of your decision record.
+
+```{r processing}
+# Your code here. Add chunks as needed.
+# Starting settings to review after looking at the plots.
+n_pcs <- 20
+resolution <- 0.4
+resolutions <- sort(unique(c(0.2, 0.4, 0.6, 0.8, resolution)))
+dims <- seq_len(n_pcs)
+
+# Normalize expression and compute PCA.
+obj <- obj |>
+  NormalizeData(verbose = FALSE) |>
+  FindVariableFeatures(nfeatures = 2000, verbose = FALSE) |>
+  ScaleData(verbose = FALSE) |>
+  RunPCA(npcs = max(50, n_pcs), verbose = FALSE)
+
+ElbowPlot(obj, ndims = max(50, n_pcs)) +
+  geom_vline(xintercept = n_pcs, linetype = "dashed", color = "red") +
+  ggtitle("PCA elbow plot")
+
+# Use the same neighbor graph for all clustering resolutions.
+obj <- FindNeighbors(obj, reduction = "pca", dims = dims, verbose = FALSE)
+cluster_columns <- paste0("cluster_res_", resolutions)
+
+for (i in seq_along(resolutions)) {
+  obj <- FindClusters(
+    obj,
+    resolution = resolutions[i],
+    cluster.name = cluster_columns[i],
+    random.seed = 42,
+    verbose = FALSE
+  )
+}
+
+resolution_summary <- data.frame(
+  resolution = resolutions,
+  clusters = vapply(obj[[]][cluster_columns], dplyr::n_distinct, integer(1))
+)
+knitr::kable(resolution_summary, caption = "Cluster counts by resolution")
+
+# Save the selected unintegrated clusters for labeling and integration.
+selected_column <- cluster_columns[match(resolution, resolutions)]
+obj$cluster_before <- obj[[]][[selected_column]]
+Idents(obj) <- "cluster_before"
+
+obj <- RunUMAP(obj, reduction = "pca", dims = dims,
+               seed.use = 42, verbose = FALSE)
+
+cluster_plot <- DimPlot(obj, reduction = "umap", group.by = "cluster_before",
+                        label = TRUE) +
+  ggtitle("Unintegrated UMAP by cluster")
+replicate_plot <- DimPlot(obj, reduction = "umap", group.by = "orig.ident",
+                          shuffle = TRUE, seed = 42) +
+  ggtitle("Unintegrated UMAP by replicate")
+
+cluster_plot | replicate_plot
+
+VlnPlot(obj, features = c("nFeature_RNA", "percent.mt"),
+        group.by = "cluster_before", pt.size = 0, ncol = 2)
+```
+
+**Decision 2 (PCs and resolution) and justification:**
+
+I retained 20 PCs because the elbow plot began to flatten around PC 20 and chose resolution 0.4 because it yielded 25 clusters, between the 18 at 0.2 and the 30 at both 0.6 and 0.8. The QC violins showed fewer detected genes and a higher mitochondrial fraction in cluster 15, but I kept the original QC thresholds and retained the cluster because all 204 cells received a neuronal SingleR label and the cluster expressed the neuronal marker Snap25.
+
+# Cell-type labels
+
+**Required:**
+
+1. A **UMAP** coloured by your cell-type labels.
+2. A **table of labels by cluster.** Does each cluster get mostly one label?
+3. A **marker gene plot**: a `DotPlot()` or `DoHeatmap()` of the top marker
+   genes for each cluster (from `FindAllMarkers()`), or of known markers for
+   the cell types you labelled. Do the markers agree with the labels?
+
+
+```{r labels}
+# Your code here. Add chunks as needed.
+# Assign a reference-based label to each cell before integration.
+ref <- celldex::MouseRNAseqData()
+rna_data <- LayerData(obj, assay = "RNA", layer = "data")
+
+pred <- SingleR::SingleR(
+  test = rna_data,
+  ref = ref,
+  labels = ref$label.main
+)
+
+# Match predictions to cells and retain uncertainty from SingleR.
+cell_index <- match(colnames(obj), rownames(pred))
+stopifnot(!anyNA(cell_index))
+cell_labels <- pred$pruned.labels[cell_index]
+cell_labels[is.na(cell_labels)] <- "Unassigned"
+obj$cell_type <- cell_labels
+
+DimPlot(obj, reduction = "umap", group.by = "cell_type", shuffle = TRUE) +
+  ggtitle("SingleR labels on the unintegrated UMAP")
+
+# Use row percentages to see how strongly each cluster favors one label.
+label_counts <- table(Cluster = obj$cluster_before, Label = obj$cell_type)
+label_percent <- round(100 * prop.table(label_counts, margin = 1), 1)
+
+knitr::kable(as.matrix(label_counts), caption = "SingleR label counts by cluster")
+knitr::kable(as.matrix(label_percent),
+             caption = "SingleR label percentages within each cluster")
+
+# Check the reference labels against known hippocampal markers.
+known_markers <- c(
+  "Snap25", "Slc17a7", "Gad1", "Aqp4", "Mbp",
+  "Pdgfra", "Cx3cr1", "Cldn5", "Hbb-bs"
+)
+markers_present <- intersect(known_markers, rownames(rna_data))
+
+DotPlot(obj, features = markers_present, group.by = "cluster_before") +
+  RotatedAxis() +
+  ggtitle("Known cell-type markers by unintegrated cluster")
+```
+
+**Decision 3 (labels) and justification:**
+
+I used the pruned SingleR labels from the unintegrated data. The label table and marker dot plot agreed for several clusters, including cluster 0 (95.5% astrocytes, with Aqp4), cluster 8 (82.7% microglia, with Cx3cr1), and cluster 13 (93.7% oligodendrocytes, with Mbp). I kept the per-cell labels because some clusters were mixed, especially cluster 3 (52.0% neurons and 37.1% astrocytes), and the strong Pdgfra signal in cluster 2 suggests an oligodendrocyte precursor population worth checking even though SingleR labeled most cells there as neurons.
+
+# Integration
+
+**Required:**
+
+1. **UMAPs before and after integration**, each coloured by replicate and by
+   cell type.
+2. A **metrics table** comparing no integration with your method(s): iLISI,
+   norm_cLISI, celltype_ASW and ARI (clusters vs. your labels).
+
+
+
+```{r integration}
+# Your code here. Add chunks as needed.
+# Correct the selected PCA dimensions for replicate with Harmony.
+set.seed(42)
+obj <- harmony::RunHarmony(
+  obj, group.by.vars = "orig.ident", dims.use = dims,
+  project.dim = FALSE, verbose = FALSE
+)
+
+obj <- FindNeighbors(
+  obj, reduction = "harmony", dims = dims,
+  graph.name = c("harmony_nn", "harmony_snn"), verbose = FALSE
+)
+obj <- FindClusters(
+  obj, graph.name = "harmony_snn", resolution = resolution,
+  cluster.name = "cluster_after", random.seed = 42, verbose = FALSE
+)
+obj <- RunUMAP(
+  obj, reduction = "harmony", dims = dims,
+  reduction.name = "umap.harmony", reduction.key = "hUMAP_",
+  seed.use = 42, verbose = FALSE
+)
+
+# Compare replicate mixing and cell-type separation visually.
+compare_umap <- function(group, title) {
+  before <- DimPlot(
+    obj, reduction = "umap", group.by = group, shuffle = TRUE, seed = 42
+  ) + ggtitle("Before integration")
+  after <- DimPlot(
+    obj, reduction = "umap.harmony", group.by = group,
+    shuffle = TRUE, seed = 42
+  ) + ggtitle("After Harmony")
+
+  (before | after) +
+    plot_layout(guides = "collect") +
+    plot_annotation(title = title)
+}
+
+compare_umap("orig.ident", "Replicate mixing")
+compare_umap("cell_type", "Cell-type separation")
+
+# Compare the same number of dimensions in PCA and Harmony.
+obj[["pca_selected"]] <- CreateDimReducObject(
+  embeddings = Embeddings(obj, "pca")[, dims, drop = FALSE],
+  assay = "RNA", key = "PCsel_"
+)
+
+# Use all cells for iLISI and assigned cells for cell-type metrics.
+assigned <- subset(obj, cells = colnames(obj)[obj$cell_type != "Unassigned"])
+
+score_embedding <- function(method, reduction, cluster_column) {
+  batch_scores <- scIntegrationMetrics::getIntegrationMetrics(
+    obj, method.reduction = reduction, meta.batch = "orig.ident",
+    meta.label = "cell_type", metrics = "iLISI"
+  )
+  type_scores <- scIntegrationMetrics::getIntegrationMetrics(
+    assigned, method.reduction = reduction, meta.batch = "orig.ident",
+    meta.label = "cell_type"
+  )
+
+  data.frame(
+    method = method,
+    iLISI = batch_scores[["iLISI"]],
+    norm_cLISI = type_scores[["norm_cLISI"]],
+    celltype_ASW = type_scores[["celltype_ASW"]],
+    ARI = mclust::adjustedRandIndex(
+      assigned[[]][[cluster_column]], assigned$cell_type
+    )
+  )
+}
+
+integration_metrics <- rbind(
+  score_embedding("No integration", "pca_selected", "cluster_before"),
+  score_embedding("Harmony", "harmony", "cluster_after")
+)
+knitr::kable(integration_metrics, digits = 3,
+             caption = "Integration metrics before and after Harmony")
+
+# Track where the cells from each original cluster went.
+cluster_overlap <- table(
+  Before = obj$cluster_before, Harmony = obj$cluster_after
+)
+overlap_percent <- as.data.frame(prop.table(cluster_overlap, margin = 1))
+
+ggplot(overlap_percent, aes(x = Harmony, y = Before, fill = Freq)) +
+  geom_tile() +
+  scale_fill_viridis_c(labels = scales::label_percent()) +
+  labs(
+    title = "Where cells from each original cluster went",
+    x = "Harmony cluster", y = "Original cluster", fill = "% of original"
+  ) +
+  theme_minimal()
+
+knitr::kable(
+  as.matrix(table(Cluster = obj$cluster_before, Replicate = obj$orig.ident)),
+  caption = "Replicate composition of the original clusters"
+)
+```
+
+# The integration decision
+
+Would you choose to integrate this dataset? Provide at least three plots that
+motivate or support your choice. 
+
+I would use Harmony for joint visualization and broad cell-type analysis of the two hippocampal replicates. The replicate-colored UMAP showed more mixing after Harmony, and iLISI rose from 1.594 to 1.734. The cell-type-colored UMAP still showed recognizable neuronal, astrocyte, and microglial populations. Normalized cLISI stayed at 0.968, while cell-type ASW (0.022 to 0.027) and ARI (0.155 to 0.158) changed only slightly.
+
+The cluster-overlap heatmap showed that most original clusters mapped mainly to one Harmony cluster, though some groups merged. For example, original clusters 10 and 24 both mapped to Harmony cluster 8. Both were labeled neuronal by SingleR, and cluster 24 was heavily skewed toward rep1 (34 of 35 cells). I would check the unintegrated clusters and their markers before interpreting small neuronal subpopulations.
+
+Kinds of evidence you might use:
+
+| Evidence | What it tells you |
+| --- | --- |
+| UMAP by replicate, before integration | Whether there is a visible batch effect at all |
+| iLISI before and after | How much batch mixing integration added |
+| cLISI, ASW, ARI before and after | Whether cell-type structure was kept |
+| Clusters or labels by replicate | Whether any population is replicate-specific |
+| Unintegrated vs. integrated cluster table | What integration merged or split |
+| Markers of changed clusters | Whether a change looks technical or biological |
+| The study design and the paper's goal | Whether correction was needed for the question asked |
+
+
+# Hints
+
+Use these only if you're stuck.
+
+<details>
+<summary>QC</summary>
+
+- Mouse mitochondrial genes start with `mt-`, not `MT-`. Check what your
+  pattern matches.
+- Look at each replicate separately. Do the same thresholds suit both?
+- You can remove the erythrocytes using hemoglobin genes
+- Use `add.cell.ids` in `merge()`, and keep `orig.ident` as the replicate label.
+
+</details>
+
+<details>
+<summary>Cell-type labels</summary>
+
+- SingleR with `celldex::MouseRNAseqData()` and `label.main`, as in the
+  leukocyte lab. Use `pruned.labels`, and call low-confidence cells
+  "Unassigned".
+- Label the **unintegrated** data, so your labels don't depend on the
+  integration you're judging.
+- For marker genes: `FindAllMarkers(obj, only.pos = TRUE)`, then keep the top
+  few per cluster (`group_by(cluster) |> slice_max(avg_log2FC, n = 3)`) and pass
+  the gene names to `DotPlot()`. Add `+ RotatedAxis()` so the names are readable.
+- Known markers to check: `Snap25` (neurons), `Slc17a7` (excitatory),
+  `Gad1` (inhibitory), `Aqp4` (astrocytes), `Mbp` (oligodendrocytes),
+  `Pdgfra` (OPCs), `Cx3cr1` (microglia), `Cldn5` (endothelial),
+  `Hbb-bs` (erythrocytes).
+
+</details>
+
+<details>
+<summary>Integration</summary>
+
+- Split layers by replicate first:
+  `obj[["RNA"]] <- split(obj[["RNA"]], f = obj$orig.ident)`, then
+  `IntegrateLayers()` and `JoinLayers()`.
+- Give the integrated clusters and UMAP their own names (`cluster.name`,
+  `reduction.name`), and use the same PCs and resolution as the unintegrated
+  analysis, so the comparison is fair.
+- Metrics: `getIntegrationMetrics()` with `meta.batch = "orig.ident"` and your
+  labels as `meta.label`, once for `"pca"` and once for each integration.
+- Remember Lab A, Case 3: a population found in only one replicate can be
+  merged into a similar one by integration.
+
+</details>
+
+# Extensions
+
+If you finish early, pick one:
+
+- **Compare methods.** Run both Harmony and CCA. Does your decision depend on
+  the method?
+- **Sensitivity.** Repeat the comparison at a lower and a higher resolution.
+  Does your conclusion change?
+- **Integration is not the only option.** If a downstream analysis needed to
+  account for the replicate (for example, differential expression), what would
+  you do instead of integrating?
+- **Connect to QC.** In the QC lab, the authors' 700-gene filter removed whole
+  clusters. Apply it here. Does it change whether integration looks necessary?
+
+```{r session-info}
+sessionInfo()
+```
