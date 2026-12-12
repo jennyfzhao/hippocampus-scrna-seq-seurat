@@ -1,6 +1,6 @@
 # Seurat Cheatsheet
 
-Functions and patterns from the Seurat practice lab and the basic workflow.
+Reference for Seurat preprocessing, clustering, visualization, and annotation.
 Replace `obj` with your object's name.
 
 ## Load data

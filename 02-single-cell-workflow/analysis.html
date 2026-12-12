@@ -9,11 +9,10 @@
 <meta http-equiv="X-UA-Compatible" content="IE=EDGE" />
 
 
-<meta name="author" content="BF528" />
 
 <meta name="date" content="2026-12-07" />
 
-<title>Integration: Should These Replicates Be Integrated?</title>
+<title>Clustering and integration of hippocampal replicates</title>
 
 <script>// Pandoc 2.9 adds attributes on both header and div. We remove the former (to
 // be compatible with the behavior of Pandoc < 2.8).
@@ -1479,64 +1478,12 @@ border-radius: 0px;
 
 
 
-<h1 class="title toc-ignore">Integration: Should These Replicates Be
-Integrated?</h1>
-<h4 class="author">BF528</h4>
+<h1 class="title toc-ignore">Clustering and integration of hippocampal replicates</h1>
 <h4 class="date">2026-12-07</h4>
 
 </div>
 
 
-<div id="the-task" class="section level1">
-<h1>The task</h1>
-<p>We will be returning to the hippocampus dataset. Run the analysis
-yourself, from raw counts to an integration decision, and make decisions
-based on plots and metrics at key steps (QC, integration, etc.)</p>
-<p>There are no step-by-step questions. You decide what to run and what
-to show. Everything you need is in earlier labs: reuse and adapt your
-own code from the QC, SingleR and integration labs.</p>
-<div id="what-you-must-decide-and-defend" class="section level2">
-<h2>What you must decide and defend</h2>
-<p>Each section below lists the <strong>required plots and
-tables</strong>. For each decision, write <strong>one or two
-sentences</strong> explaining how your plots support your choice, and
-record it in your decision record, pointing to the figure.</p>
-<table>
-<colgroup>
-<col width="50%" />
-<col width="50%" />
-</colgroup>
-<thead>
-<tr class="header">
-<th>Decision</th>
-<th>Required evidence</th>
-</tr>
-</thead>
-<tbody>
-<tr class="odd">
-<td>1. QC thresholds (genes, counts, % mito)</td>
-<td>QC distributions per replicate, with your thresholds marked; cells
-removed by each threshold</td>
-</tr>
-<tr class="even">
-<td>2. Number of PCs and clustering resolution</td>
-<td>Elbow plot; clusters across resolutions; UMAP by cluster and by
-replicate</td>
-</tr>
-<tr class="odd">
-<td>3. Cell-type labels</td>
-<td>UMAP of labels; labels by cluster; marker genes by cluster</td>
-</tr>
-<tr class="even">
-<td>4. <strong>Whether to integrate</strong></td>
-<td>Metrics before and after; UMAPs before and after; cluster
-changes</td>
-</tr>
-</tbody>
-</table>
-<p>You may add any other plots you find useful.</p>
-</div>
-</div>
 <div id="setup" class="section level1">
 <h1>Setup</h1>
 <pre class="r"><code>library(Seurat)
@@ -1552,18 +1499,7 @@ set.seed(42)</code></pre>
 </div>
 <div id="qc" class="section level1">
 <h1>QC</h1>
-<p><strong>Required:</strong></p>
-<ol style="list-style-type: decimal">
-<li><strong>Violin plots</strong> of genes detected, total counts and %
-mito, <strong>per replicate</strong>, with your chosen thresholds drawn
-on them (e.g. <code>+ geom_hline(yintercept = ...)</code>).</li>
-<li>A <strong>scatter plot</strong> of total counts vs. genes detected,
-coloured by % mito.</li>
-<li>A <strong>table</strong> of how many cells each threshold removes,
-per replicate, and how many cells remain.</li>
-</ol>
-<pre class="r"><code># Your code here. Add chunks as needed.
-min_genes &lt;- 500
+<pre class="r"><code>min_genes &lt;- 500
 max_genes &lt;- 6000
 min_counts &lt;- 1000
 max_counts &lt;- 30000
@@ -1688,22 +1624,7 @@ filtering, 6,819 of 8,617 cells remained in rep1 (79.1%) and 7,329 of
 </div>
 <div id="processing-and-clustering" class="section level1">
 <h1>Processing and clustering</h1>
-<p><strong>Required:</strong></p>
-<ol style="list-style-type: decimal">
-<li>An <strong>elbow plot</strong>, with the number of PCs you
-chose.</li>
-<li>A plot or table showing <strong>how clusters change across
-resolutions</strong> (e.g. <code>clustree</code>, or the number of
-clusters at each resolution).</li>
-<li><strong>UMAPs</strong> coloured by cluster and by replicate, side by
-side.</li>
-<li><strong>QC metrics by cluster</strong> (violin plots of genes
-detected and % mito). Does any cluster look like low-quality cells? If
-this changes your QC decision, record it in the Revisions section of
-your decision record.</li>
-</ol>
-<pre class="r"><code># Your code here. Add chunks as needed.
-# Starting settings to review after looking at the plots.
+<pre class="r"><code># Starting settings to review after looking at the plots.
 n_pcs &lt;- 20
 resolution &lt;- 0.4
 resolutions &lt;- sort(unique(c(0.2, 0.4, 0.6, 0.8, resolution)))
@@ -1803,18 +1724,7 @@ neuronal marker Snap25.</p>
 </div>
 <div id="cell-type-labels" class="section level1">
 <h1>Cell-type labels</h1>
-<p><strong>Required:</strong></p>
-<ol style="list-style-type: decimal">
-<li>A <strong>UMAP</strong> coloured by your cell-type labels.</li>
-<li>A <strong>table of labels by cluster.</strong> Does each cluster get
-mostly one label?</li>
-<li>A <strong>marker gene plot</strong>: a <code>DotPlot()</code> or
-<code>DoHeatmap()</code> of the top marker genes for each cluster (from
-<code>FindAllMarkers()</code>), or of known markers for the cell types
-you labelled. Do the markers agree with the labels?</li>
-</ol>
-<pre class="r"><code># Your code here. Add chunks as needed.
-# Assign a reference-based label to each cell before integration.
+<pre class="r"><code># Assign a reference-based label to each cell before integration.
 ref &lt;- celldex::MouseRNAseqData()
 rna_data &lt;- LayerData(obj, assay = &quot;RNA&quot;, layer = &quot;data&quot;)
 
@@ -2850,16 +2760,7 @@ checking even though SingleR labeled most cells there as neurons.</p>
 </div>
 <div id="integration" class="section level1">
 <h1>Integration</h1>
-<p><strong>Required:</strong></p>
-<ol style="list-style-type: decimal">
-<li><strong>UMAPs before and after integration</strong>, each coloured
-by replicate and by cell type.</li>
-<li>A <strong>metrics table</strong> comparing no integration with your
-method(s): iLISI, norm_cLISI, celltype_ASW and ARI (clusters vs. your
-labels).</li>
-</ol>
-<pre class="r"><code># Your code here. Add chunks as needed.
-# Correct the selected PCA dimensions for replicate with Harmony.
+<pre class="r"><code># Correct the selected PCA dimensions for replicate with Harmony.
 set.seed(42)
 obj &lt;- harmony::RunHarmony(
   obj, group.by.vars = &quot;orig.ident&quot;, dims.use = dims,
@@ -3122,8 +3023,6 @@ ggplot(overlap_percent, aes(x = Harmony, y = Before, fill = Freq)) +
 </div>
 <div id="the-integration-decision" class="section level1">
 <h1>The integration decision</h1>
-<p>Would you choose to integrate this dataset? Provide at least three
-plots that motivate or support your choice.</p>
 <p>I would use Harmony for joint visualization and broad cell-type
 analysis of the two hippocampal replicates. The replicate-colored UMAP
 showed more mixing after Harmony, and iLISI rose from 1.594 to 1.734.
@@ -3137,127 +3036,9 @@ original clusters 10 and 24 both mapped to Harmony cluster 8. Both were
 labeled neuronal by SingleR, and cluster 24 was heavily skewed toward
 rep1 (34 of 35 cells). I would check the unintegrated clusters and their
 markers before interpreting small neuronal subpopulations.</p>
-<p>Kinds of evidence you might use:</p>
-<table>
-<colgroup>
-<col width="50%" />
-<col width="50%" />
-</colgroup>
-<thead>
-<tr class="header">
-<th>Evidence</th>
-<th>What it tells you</th>
-</tr>
-</thead>
-<tbody>
-<tr class="odd">
-<td>UMAP by replicate, before integration</td>
-<td>Whether there is a visible batch effect at all</td>
-</tr>
-<tr class="even">
-<td>iLISI before and after</td>
-<td>How much batch mixing integration added</td>
-</tr>
-<tr class="odd">
-<td>cLISI, ASW, ARI before and after</td>
-<td>Whether cell-type structure was kept</td>
-</tr>
-<tr class="even">
-<td>Clusters or labels by replicate</td>
-<td>Whether any population is replicate-specific</td>
-</tr>
-<tr class="odd">
-<td>Unintegrated vs. integrated cluster table</td>
-<td>What integration merged or split</td>
-</tr>
-<tr class="even">
-<td>Markers of changed clusters</td>
-<td>Whether a change looks technical or biological</td>
-</tr>
-<tr class="odd">
-<td>The study design and the paper’s goal</td>
-<td>Whether correction was needed for the question asked</td>
-</tr>
-</tbody>
-</table>
 </div>
-<div id="hints" class="section level1">
-<h1>Hints</h1>
-<p>Use these only if you’re stuck.</p>
-<details>
-<summary>
-QC
-</summary>
-<ul>
-<li>Mouse mitochondrial genes start with <code>mt-</code>, not
-<code>MT-</code>. Check what your pattern matches.</li>
-<li>Look at each replicate separately. Do the same thresholds suit
-both?</li>
-<li>You can remove the erythrocytes using hemoglobin genes</li>
-<li>Use <code>add.cell.ids</code> in <code>merge()</code>, and keep
-<code>orig.ident</code> as the replicate label.</li>
-</ul>
-</details>
-<details>
-<summary>
-Cell-type labels
-</summary>
-<ul>
-<li>SingleR with <code>celldex::MouseRNAseqData()</code> and
-<code>label.main</code>, as in the leukocyte lab. Use
-<code>pruned.labels</code>, and call low-confidence cells
-“Unassigned”.</li>
-<li>Label the <strong>unintegrated</strong> data, so your labels don’t
-depend on the integration you’re judging.</li>
-<li>For marker genes: <code>FindAllMarkers(obj, only.pos = TRUE)</code>,
-then keep the top few per cluster
-(<code>group_by(cluster) |&gt; slice_max(avg_log2FC, n = 3)</code>) and
-pass the gene names to <code>DotPlot()</code>. Add
-<code>+ RotatedAxis()</code> so the names are readable.</li>
-<li>Known markers to check: <code>Snap25</code> (neurons),
-<code>Slc17a7</code> (excitatory), <code>Gad1</code> (inhibitory),
-<code>Aqp4</code> (astrocytes), <code>Mbp</code> (oligodendrocytes),
-<code>Pdgfra</code> (OPCs), <code>Cx3cr1</code> (microglia),
-<code>Cldn5</code> (endothelial), <code>Hbb-bs</code>
-(erythrocytes).</li>
-</ul>
-</details>
-<details>
-<summary>
-Integration
-</summary>
-<ul>
-<li>Split layers by replicate first:
-<code>obj[[&quot;RNA&quot;]] &lt;- split(obj[[&quot;RNA&quot;]], f = obj$orig.ident)</code>,
-then <code>IntegrateLayers()</code> and <code>JoinLayers()</code>.</li>
-<li>Give the integrated clusters and UMAP their own names
-(<code>cluster.name</code>, <code>reduction.name</code>), and use the
-same PCs and resolution as the unintegrated analysis, so the comparison
-is fair.</li>
-<li>Metrics: <code>getIntegrationMetrics()</code> with
-<code>meta.batch = &quot;orig.ident&quot;</code> and your labels as
-<code>meta.label</code>, once for <code>&quot;pca&quot;</code> and once for each
-integration.</li>
-<li>Remember Lab A, Case 3: a population found in only one replicate can
-be merged into a similar one by integration.</li>
-</ul>
-</details>
-</div>
-<div id="extensions" class="section level1">
-<h1>Extensions</h1>
-<p>If you finish early, pick one:</p>
-<ul>
-<li><strong>Compare methods.</strong> Run both Harmony and CCA. Does
-your decision depend on the method?</li>
-<li><strong>Sensitivity.</strong> Repeat the comparison at a lower and a
-higher resolution. Does your conclusion change?</li>
-<li><strong>Integration is not the only option.</strong> If a downstream
-analysis needed to account for the replicate (for example, differential
-expression), what would you do instead of integrating?</li>
-<li><strong>Connect to QC.</strong> In the QC lab, the authors’ 700-gene
-filter removed whole clusters. Apply it here. Does it change whether
-integration looks necessary?</li>
-</ul>
+<div id="session-info" class="section level1">
+<h1>Session information</h1>
 <pre class="r"><code>sessionInfo()</code></pre>
 <pre><code>## R version 4.4.3 (2025-02-28)
 ## Platform: x86_64-pc-linux-gnu

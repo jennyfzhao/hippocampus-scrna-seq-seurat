@@ -1,6 +1,9 @@
 ---
-title: "Lab 12: Single-cell QC in the postnatal mouse hippocampus"
+title: "Quality-control thresholds in the postnatal mouse hippocampus"
 output: html_document
+params:
+  rep1_dir: "data/hipp_rep1"
+  rep2_dir: "data/hipp_rep2"
 ---
 
 ```{r setup, message=FALSE}
@@ -34,14 +37,8 @@ I used the two Cell Ranger filtered feature-barcode matrices. These are from the
 Joglekar et al. (2021), GEO accession GSE158450.
 
 ```{r load-data}
-data_dir <- "/projectnb/bf528/materials/single-cell-qc"
-
-counts1 <- Read10X(data.dir = file.path(
-  data_dir, "hipp_rep1", "outs", "filtered_feature_bc_matrix"
-))
-counts2 <- Read10X(data.dir = file.path(
-  data_dir, "hipp_rep2", "outs", "filtered_feature_bc_matrix"
-))
+counts1 <- Read10X(data.dir = params$rep1_dir)
+counts2 <- Read10X(data.dir = params$rep2_dir)
 
 sample1 <- CreateSeuratObject(counts = counts1, project = "hipp_rep1")
 sample2 <- CreateSeuratObject(counts = counts2, project = "hipp_rep2")

@@ -1,17 +1,57 @@
-# Hippocampus single-cell RNA-seq analysis with Seurat
+# Single-cell RNA-seq analysis of the mouse hippocampus
 
-This repository brings together two stages of a hippocampus single-cell RNA-seq analysis: quality-control threshold evaluation and a broader Seurat workflow examining replicate integration and downstream analysis.
+How do quality-control thresholds and replicate integration affect the cell populations recovered from postnatal mouse hippocampus? This project uses Seurat to analyze two postnatal day 7 mouse hippocampus replicates and evaluate those decisions with cell retention, marker expression, and integration metrics.
 
-| Stage | Folder | Analysis and saved report |
+## Results
+
+- **QC thresholds affected cell populations unevenly.** Raising the minimum from 200 to 700 detected genes excluded 2,346 of 17,216 cells (13.6%) that passed the lenient filter. It excluded 492 of 676 cells (72.8%) from one astrocyte-like cluster supported by *Aldoc* and *Slc1a3* expression.
+- **Annotation informed the QC decision.** In the downstream workflow, cluster 15 had fewer detected genes and a higher mitochondrial fraction. All 204 cells received a neuronal SingleR label and the cluster expressed *Snap25*, supporting its retention for downstream analysis.
+- **Harmony improved replicate mixing.** iLISI increased from 1.594 to 1.734 and normalized cLISI remained 0.968. Some neuronal clusters merged, so the unintegrated clusters and marker profiles remain useful for investigating small populations.
+
+| Analysis | Methods | Files |
 | --- | --- | --- |
-| Quality-control evaluation | [01-quality-control](01-quality-control/) | [R Markdown](01-quality-control/single-cell-lab-qc-thresholds.rmd) · [HTML report](01-quality-control/single-cell-lab-qc-thresholds.html) · [Decision record](01-quality-control/decision_record.md) |
-| Single-cell workflow | [02-single-cell-workflow](02-single-cell-workflow/) | [R Markdown](02-single-cell-workflow/analysis.Rmd) · [HTML report](02-single-cell-workflow/analysis.html) |
+| Quality control | Compare 200, 350, and 700 minimum detected genes while holding the upper gene and mitochondrial limits fixed | [R Markdown](01-quality-control/single-cell-lab-qc-thresholds.rmd) · [HTML report](01-quality-control/single-cell-lab-qc-thresholds.html) · [Decision record](01-quality-control/decision_record.md) |
+| Clustering and integration | Evaluate clustering resolutions, annotate with SingleR and marker genes, and compare unintegrated PCA with Harmony | [R Markdown](02-single-cell-workflow/analysis.Rmd) · [HTML report](02-single-cell-workflow/analysis.html) |
 
-## Source repositories
+Download the HTML reports and open them in a browser to view the saved figures. Both analyses start from the same count matrices and use their own QC settings.
 
-These analyses were originally developed for Boston University BF528. Both repositories were copied into separate folders with their Git commit histories preserved:
+## Reproduce the analysis
 
-- [Lab 12: single-cell QC](https://github.com/bu-bioinfo-classrooms/bu-cds-bf528-lab12-single-cell-qc-part1-jennyfzhao)
-- [Lab 15: single-cell workflow](https://github.com/bu-bioinfo-classrooms/bu-cds-bf528-lab15-single-cell-workflow-jennyfzhao)
+### Data
 
-The folders preserve the original analysis files and saved reports. Run each analysis from its own folder and review its input paths and dependencies before rendering. The existing reports can be downloaded and opened in a browser without rerunning the analyses.
+Use the Cell Ranger feature-barcode matrices from [GSE158450](https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GSE158450). For each sample, download the three supplementary files and remove the accession and sample-name prefix so Seurat can find `barcodes.tsv.gz`, `features.tsv.gz`, and `matrix.mtx.gz`.
+
+| Sample | GEO record | Local directory |
+| --- | --- | --- |
+| Hippocampus replicate 1 | [GSM4800800](https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GSM4800800) | `data/hipp_rep1/` |
+| Hippocampus replicate 2 | [GSM4800801](https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GSM4800801) | `data/hipp_rep2/` |
+
+The saved reports were generated from BU's copies of the filtered matrices. The public GEO files are the matching sample accessions. Exact file equivalence has not been verified.
+
+### Environment and rendering
+
+Use R and Pandoc. The saved workflow report records R 4.4.3, Seurat 6.0.0, Harmony 1.2.3, and scIntegrationMetrics 1.2.0. Its session information lists additional package versions. In R, install the dependencies:
+
+```r
+install.packages(c("rmarkdown", "Seurat", "dplyr", "ggplot2", "patchwork",
+                   "harmony", "mclust", "scales", "BiocManager", "remotes"))
+BiocManager::install(c("SingleR", "celldex"))
+remotes::install_github("carmonalab/scIntegrationMetrics")
+```
+
+Run these commands in R from the repository root. The first call to the SingleR reference may need internet access.
+
+```r
+inputs <- list(
+  rep1_dir = normalizePath("data/hipp_rep1", mustWork = TRUE),
+  rep2_dir = normalizePath("data/hipp_rep2", mustWork = TRUE)
+)
+rmarkdown::render("01-quality-control/single-cell-lab-qc-thresholds.rmd", params = inputs)
+rmarkdown::render("02-single-cell-workflow/analysis.Rmd", params = inputs)
+```
+
+## Data citation
+
+Joglekar et al. (2021). *A spatially resolved brain region- and cell type-specific isoform atlas of the postnatal mouse brain*. Nature Communications, 12, 463. [Paper](https://doi.org/10.1038/s41467-020-20343-5)
+
+This project was developed as part of Boston University BF528.
