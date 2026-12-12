@@ -1,6 +1,14 @@
 # Single-cell RNA-seq analysis of the mouse hippocampus
 
-How do quality-control thresholds and replicate integration affect the cell populations recovered from postnatal mouse hippocampus? This project uses Seurat to analyze two postnatal day 7 mouse hippocampus replicates and evaluate those decisions with cell retention, marker expression, and integration metrics.
+This project evaluates whether quality control and replicate integration preserve biologically meaningful cell populations in two postnatal day 7 mouse hippocampus samples. The workflow tests three decisions: where to set the QC cutoff, whether to retain a flagged cluster, and whether better replicate mixing justifies changes in cluster structure.
+
+## Workflow specifications
+
+| Stage | Tools and settings | Decision criteria |
+| --- | --- | --- |
+| QC sensitivity | **Seurat**. Compare minimums of 200, 350, and 700 detected genes with a fixed maximum of 5,000 genes and 20% mitochondrial UMIs. Cluster the 200-gene baseline with 30 PCs at resolution 0.6. | Measure how many cells each cutoff excludes overall and within marker-supported clusters. |
+| Clustering and annotation | **Seurat**, **SingleR**, and **celldex**. The downstream workflow uses 500–6,000 detected genes, 1,000–30,000 UMIs, and at most 10% mitochondrial UMIs. It uses 20 PCs and resolution 0.4, then compares reference-based labels with marker expression. | Check whether flagged clusters still have evidence of a coherent cell identity. |
+| Replicate integration | **Harmony** corrects the 20 selected Seurat PCs by replicate. Compare unintegrated PCA with the Harmony embedding using UMAP, iLISI, normalized cLISI, cell-type silhouette width, adjusted Rand index, and cluster overlap. | Balance replicate mixing against preservation of broad cell types and smaller clusters. |
 
 ## Results
 
